@@ -1,7 +1,7 @@
 /* Service worker — keeps the dashboard working with no internet.
    After the app is opened once online, every file below is stored on the phone,
    so the app opens and runs (Bluetooth, alerts, CSV) even in rooms with no signal. */
-const CACHE = 'magmonitor-v1';
+const CACHE = 'magmonitor-v2';
 const FILES = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 
 self.addEventListener('install', e => {

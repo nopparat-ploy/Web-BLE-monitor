@@ -385,6 +385,23 @@
   .bat-chip.low { background: #dbeafe; color: #1d4ed8; }
   .info-banner { background: #dbeafe; color: #1d4ed8; text-align: center; padding: 12px 16px;
                  border-radius: 16px; font-weight: 700; margin-bottom: 18px; }
+
+  /* ---- Star sparkle when a button is pressed ---- */
+  .sparkle {
+    position: fixed; left: 0; top: 0; pointer-events: none; z-index: 9999;
+    font-size: var(--size, 12px); line-height: 1; color: var(--c, #ec4899);
+    text-shadow: 0 0 6px var(--c, #ec4899);
+    transform: translate(-50%, -50%);
+    animation: sparkle-fly var(--dur, 800ms) cubic-bezier(.15,.7,.3,1) forwards;
+  }
+  @keyframes sparkle-fly {
+    0%   { opacity: 1; transform: translate(-50%, -50%) scale(.4) rotate(0deg); }
+    60%  { opacity: 1; }
+    100% { opacity: 0; transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) scale(1) rotate(var(--rot)); }
+  }
+  button { transition: transform .12s ease; }
+  button:active { transform: scale(.95); }
+  @media (prefers-reduced-motion: reduce) { .sparkle { display: none; } button:active { transform: none; } }
 </style>
 </head>
 <body>
@@ -404,6 +421,10 @@
 
   <div class="danger-banner" id="dangerBanner" style="display:none;">
     ⚠️ <span id="dangerBannerText">You are in a danger zone</span>
+  </div>
+
+  <div class="info-banner" id="soundBanner" style="display:none;">
+    🔇 <span>Tap anywhere on this page to turn on the alert sound</span>
   </div>
 
   <div class="info-banner" id="batBanner" style="display:none;">
@@ -754,28 +775,107 @@ connectBtn.addEventListener('click', onConnectClick);
 
 async function onConnectClick() {
   if (!navigator.bluetooth) {
-    alert('This browser does not support Web Bluetooth here. Use Chrome on Android, opened from https:// or a local file / localhost.');
+    alert('This browser does not support Web Bluetooth. Use Chrome or Edge on a PC (Windows / Mac), or Chrome on Android, opened from https://. iPhone Safari is not supported.');
     return;
   }
   initAudio();   // AudioContext must be started from this user gesture
+  stopWatching();
   try {
     connectBtn.disabled = true;
     userInitiatedDisconnect = false;
     setStatus('connecting', 'Selecting sensor...');
-    bleDevice = await navigator.bluetooth.requestDevice({
+    // Pick the sensor straight from this page's list — no need to pair it in the phone / PC Bluetooth settings first
+    const device = await navigator.bluetooth.requestDevice({
       filters: [{ services: [SERVICE_UUID] }],
       optionalServices: [SERVICE_UUID]
     });
-    diagDevice.textContent = 'Device: ' + (bleDevice.name || bleDevice.id);
-    bleDevice.addEventListener('gattserverdisconnected', onDisconnected);
-
-    const ok = await connectGattWithRetry();
-    if (!ok) { connectBtn.disabled = false; return; }
-    onConnected('Connected');
+    await useDevice(device, 'Connected');
   } catch (err) {
     console.error(err);
     setStatus('idle', 'Cancelled or sensor not found');
     connectBtn.disabled = false;
+  }
+}
+
+/* ============================================================
+   AUTO-RECONNECT
+   - While the page is open: a lost connection is retried automatically.
+   - When the page is opened again: the page reconnects by itself to the sensor
+     chosen before, if this browser supports remembering Bluetooth devices
+     (navigator.bluetooth.getDevices). Otherwise one tap on "Connect sensor" is needed.
+   ============================================================ */
+const SAVED_ID_KEY = 'magSensorDeviceId';
+let watchAbort = null;
+let deviceListenerAdded = null;
+
+function saveDeviceId(id) { try { localStorage.setItem(SAVED_ID_KEY, id); } catch (e) {} }
+function loadDeviceId()   { try { return localStorage.getItem(SAVED_ID_KEY); } catch (e) { return null; } }
+
+async function useDevice(device, text) {
+  bleDevice = device;
+  saveDeviceId(device.id);
+  diagDevice.textContent = 'Device: ' + (device.name || device.id);
+  if (deviceListenerAdded !== device) {
+    device.addEventListener('gattserverdisconnected', onDisconnected);
+    deviceListenerAdded = device;
+  }
+  const ok = await connectGattWithRetry();
+  if (ok) { onConnected(text); return true; }
+  connectBtn.disabled = false;
+  watchForSensor();            // keep waiting quietly for the sensor to come back
+  return false;
+}
+
+function stopWatching() {
+  if (watchAbort) { watchAbort.abort(); watchAbort = null; }
+}
+
+// Wait for the remembered sensor to advertise, then connect without any tap
+function watchForSensor() {
+  if (!bleDevice || connected || userInitiatedDisconnect) return;
+  if (typeof bleDevice.watchAdvertisements !== 'function') return;
+  stopWatching();
+  watchAbort = new AbortController();
+  const dev = bleDevice;
+  const onAdv = async () => {
+    dev.removeEventListener('advertisementreceived', onAdv);
+    stopWatching();
+    if (connected) return;
+    connectBtn.disabled = true;
+    await useDevice(dev, 'Reconnected automatically');
+  };
+  dev.addEventListener('advertisementreceived', onAdv);
+  dev.watchAdvertisements({ signal: watchAbort.signal })
+    .then(() => setStatus('connecting', 'Waiting for the sensor — it will connect automatically'))
+    .catch(err => {
+      console.warn('watchAdvertisements failed', err);
+      dev.removeEventListener('advertisementreceived', onAdv);
+      setStatus('idle', 'Sensor not found — tap Connect sensor');
+    });
+}
+
+async function autoReconnectOnLoad() {
+  if (!navigator.bluetooth || typeof navigator.bluetooth.getDevices !== 'function') {
+    setStatus('idle', 'Not connected — tap Connect sensor');
+    return;
+  }
+  let devices = [];
+  try { devices = await navigator.bluetooth.getDevices(); } catch (e) { return; }
+  if (!devices.length) { setStatus('idle', 'Not connected — tap Connect sensor'); return; }
+  const savedId = loadDeviceId();
+  const device = devices.find(d => d.id === savedId) || devices.find(d => d.name === 'MagSensor') || devices[0];
+  userInitiatedDisconnect = false;
+  bleDevice = device;
+  diagDevice.textContent = 'Device: ' + (device.name || device.id);
+  if (deviceListenerAdded !== device) {
+    device.addEventListener('gattserverdisconnected', onDisconnected);
+    deviceListenerAdded = device;
+  }
+  if (typeof device.watchAdvertisements === 'function') {
+    watchForSensor();
+  } else {
+    connectBtn.disabled = true;
+    await useDevice(device, 'Reconnected automatically');
   }
 }
 
@@ -788,6 +888,7 @@ function onConnected(text) {
   connectBtn.removeEventListener('click', onConnectClick);
   connectBtn.onclick = disconnect;
   requestWakeLock();
+  updateSoundBanner();
 }
 
 function applyCalInfo(dv) {
@@ -838,6 +939,7 @@ function sleep(ms) { return new Promise(res => setTimeout(res, ms)); }
 
 function disconnect() {
   userInitiatedDisconnect = true;
+  stopWatching();
   if (bleDevice && bleDevice.gatt.connected) bleDevice.gatt.disconnect();
 }
 
@@ -857,7 +959,7 @@ async function onDisconnected() {
   connectBtn.disabled = true;
   const ok = await connectGattWithRetry();
   if (ok) onConnected('Reconnected');
-  else { releaseWakeLock(); resetConnectButton(); }
+  else { releaseWakeLock(); resetConnectButton(); watchForSensor(); }
 }
 
 function resetConnectButton() {
@@ -1077,6 +1179,58 @@ setInterval(() => {
    Works when opened from https:// (e.g. GitHub Pages). Opening the file directly
    (file:///...) skips this step; the page still works, it just isn't installed.
    ============================================================ */
+
+/* ---- Star sparkle: small stars burst up from every button press ---- */
+const SPARKLE_COLORS = ['#ec4899', '#f472b6', '#fbbf24', '#a855f7', '#38bdf8', '#ffffff'];
+const SPARKLE_CHARS = ['✦', '★', '✧', '·'];
+function sparkleAt(x, y) {
+  const n = 14;
+  for (let i = 0; i < n; i++) {
+    const el = document.createElement('span');
+    el.className = 'sparkle';
+    el.textContent = SPARKLE_CHARS[Math.floor(Math.random() * SPARKLE_CHARS.length)];
+    // mostly upward, spread like a small firework
+    const ang = (-90 + (Math.random() * 160 - 80)) * Math.PI / 180;
+    const dist = 30 + Math.random() * 55;
+    el.style.left = x + 'px';
+    el.style.top = y + 'px';
+    el.style.setProperty('--dx', (Math.cos(ang) * dist).toFixed(1) + 'px');
+    el.style.setProperty('--dy', (Math.sin(ang) * dist - 10).toFixed(1) + 'px');
+    el.style.setProperty('--rot', (Math.random() * 360 - 180).toFixed(0) + 'deg');
+    el.style.setProperty('--size', (8 + Math.random() * 10).toFixed(0) + 'px');
+    el.style.setProperty('--dur', (600 + Math.random() * 500).toFixed(0) + 'ms');
+    el.style.setProperty('--c', SPARKLE_COLORS[Math.floor(Math.random() * SPARKLE_COLORS.length)]);
+    document.body.appendChild(el);
+    el.addEventListener('animationend', () => el.remove());
+  }
+}
+document.addEventListener('click', e => {
+  const btn = e.target.closest('button');
+  if (!btn || btn.disabled) return;
+  let x = e.clientX, y = e.clientY;
+  if (!x && !y) {                    // pressed with the keyboard: burst from the button's centre
+    const r = btn.getBoundingClientRect();
+    x = r.left + r.width / 2; y = r.top + r.height / 2;
+  }
+  sparkleAt(x, y);
+}, true);
+
+/* Alert sound needs one tap on the page (browser rule). After an automatic
+   reconnect there was no tap yet, so the first tap anywhere turns the sound on. */
+const soundBanner = $('soundBanner');
+function updateSoundBanner() {
+  const needTap = connected && (!audioCtx || audioCtx.state !== 'running');
+  soundBanner.style.display = needTap ? 'block' : 'none';
+}
+['pointerdown', 'keydown', 'touchstart'].forEach(ev =>
+  document.addEventListener(ev, () => { initAudio(); setTimeout(updateSoundBanner, 200); }, { passive: true }));
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && !connected && !userInitiatedDisconnect && bleDevice) watchForSensor();
+});
+
+autoReconnectOnLoad();
+
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
   navigator.serviceWorker.register('sw.js').catch(err => console.warn('offline cache not set up', err));
 }
