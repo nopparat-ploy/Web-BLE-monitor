@@ -1,7 +1,7 @@
 /* Service worker — keeps the dashboard working with no internet.
    After the app is opened once online, every file below is stored on the phone,
    so the app opens and runs (Bluetooth, alerts, CSV) even in rooms with no signal. */
-const CACHE = 'magmonitor-v2';
+const CACHE = 'magmonitor-v3';
 const FILES = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
@@ -15,7 +15,7 @@ self.addEventListener('activate', e => {
 });
 
 // Own files: network first (gets updates when online), fall back to the stored copy when offline.
-// Google Fonts: stored copy first; if never stored, the page simply uses the phone's built-in font.
+// Google Fonts and the iPhone Bluetooth helper (jsdelivr): stored copy first; if never stored, the page simply uses the phone's built-in font.
 self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET') return;
@@ -28,7 +28,7 @@ self.addEventListener('fetch', e => {
         return res;
       }).catch(() => caches.match(req, { ignoreSearch: true }).then(r => r || caches.match('./index.html')))
     );
-  } else if (url.hostname.endsWith('googleapis.com') || url.hostname.endsWith('gstatic.com')) {
+  } else if (url.hostname.endsWith('googleapis.com') || url.hostname.endsWith('gstatic.com') || url.hostname === 'cdn.jsdelivr.net') {
     e.respondWith(
       caches.match(req).then(hit => hit || fetch(req).then(res => {
         const copy = res.clone();

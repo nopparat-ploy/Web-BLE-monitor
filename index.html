@@ -403,6 +403,11 @@
   button:active { transform: scale(.95); }
   @media (prefers-reduced-motion: reduce) { .sparkle { display: none; } button:active { transform: none; } }
 </style>
+<!-- iPhone / iPad: lets Safari use Bluetooth through the beacio extension.
+     On Chrome / Edge (PC, Android) it does nothing and the built-in Web Bluetooth is used. -->
+<script src="https://cdn.jsdelivr.net/npm/@beacio/core@2.2.4/dist/browser-auto.global.js"
+        integrity="sha384-Vd7xpiDzaYlruE9wwBH8sgG0TXoCeYoYsC3j5h1ikHl5r/G/pVbZjEgEGRhBbop2"
+        crossorigin="anonymous"></script>
 </head>
 <body>
 <div class="wrap">
@@ -775,7 +780,7 @@ connectBtn.addEventListener('click', onConnectClick);
 
 async function onConnectClick() {
   if (!navigator.bluetooth) {
-    alert('This browser does not support Web Bluetooth. Use Chrome or Edge on a PC (Windows / Mac), or Chrome on Android, opened from https://. iPhone Safari is not supported.');
+    alert('Bluetooth is not available in this browser. PC: use Chrome or Edge. Android: use Chrome. iPhone: install the beacio app, turn on its Safari extension (allow it on this website), then reload this page.');
     return;
   }
   initAudio();   // AudioContext must be started from this user gesture
